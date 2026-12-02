@@ -1,0 +1,112 @@
+<!DOCTYPE html>
+<html lang="en" data-theme="light"><head><meta charset="utf-8"><title>Replay Chart</title>
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<style>
+/* UI only - all behaviour is in the js/ folder */
+:root{--bg:#ffffff;--pn:#f4f5f7;--ln:#d9dde3;--tx:#1f2430;--mut:#6b7280;--ac:#2962ff;color-scheme:light}
+html[data-theme=dark]{--bg:#131722;--pn:#1c212d;--ln:#2e3441;--tx:#d5dbe3;--mut:#8b93a1;--ac:#2f81f7;color-scheme:dark}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--tx);font:13px system-ui,sans-serif;display:flex;flex-direction:column;height:100vh}
+input,select,button{background:var(--bg);color:var(--tx);border:1px solid var(--ln);border-radius:4px;padding:4px 7px;font:inherit}
+input[type=color]{padding:0;width:28px;height:24px}input[type=checkbox]{width:auto}
+button{cursor:pointer}button:hover{border-color:var(--ac)}button.on{background:var(--ac);border-color:var(--ac);color:#fff}
+#bar{display:flex;flex-wrap:wrap;gap:6px;align-items:center;padding:6px;background:var(--pn);border-bottom:1px solid var(--ln)}
+#bar .sep{width:1px;height:20px;background:var(--ln);margin:0 2px}
+#tfq button{padding:4px 6px}
+#clock{margin-left:auto;font-variant-numeric:tabular-nums;color:var(--mut)}
+#main{flex:1;display:flex;min-height:0}
+#cv{flex:1;min-width:0;position:relative}canvas{position:absolute;inset:0;width:100%;height:100%}
+#side{width:290px;background:var(--pn);border-left:1px solid var(--ln);overflow:auto;padding:8px}
+.tab{display:none;margin-top:8px}.tab.show{display:block}
+label,.row{display:flex;justify-content:space-between;align-items:center;gap:4px;margin:5px 0;flex-wrap:wrap}
+.row input[type=text]{width:70px}small{color:var(--mut)}
+.news{border-bottom:1px solid var(--ln);padding:4px 0}
+#nl{position:relative;max-height:calc(100vh - 380px);min-height:160px;overflow:auto;margin-top:6px;border-top:1px solid var(--ln)}
+.nday{padding:2px 0 4px;border-bottom:2px solid var(--ln)}
+.ndh{position:sticky;top:0;background:var(--pn);padding:3px 2px;border-bottom:1px solid var(--ln)}
+.nday.today{font-weight:700}.nday.today .ndh{background:var(--ac);color:#fff;border-radius:3px}
+.nday.other{opacity:.55;font-weight:400}.nday.other .ndh{font-weight:600}
+.nr{padding:3px 2px;border-bottom:1px dotted var(--ln);font-size:12px}.nr.up{font-style:italic}
+.nt{font-variant-numeric:tabular-nums}.nv{color:var(--mut);font-size:11px;margin-left:16px}.nday.today .nv{font-weight:400}
+.nnow{border-top:2px solid #f23645;color:#f23645;font-size:10px;font-weight:700;margin:2px 0}
+.kv{display:flex;justify-content:space-between;margin:3px 0}hr{border:0;border-top:1px solid var(--ln);margin:8px 0}
+@media(max-width:800px){#side{width:200px}}
+</style></head><body>
+<div id="bar">
+  <input type="file" id="file" accept=".csv,.txt" multiple title="Load price history (CSV)">
+  <select id="ticker"></select>
+  <input type="datetime-local" id="start" step="1" title="Start time, in the display timezone">
+  <small id="tzl"></small>
+  <span class="sep"></span>
+  <input id="tf" value="1m" size="4" title="Timeframe: 5s 10s 30s 1m 15m 4h 1d ... (press Enter)">
+  <span id="tfq"></span>
+  <button id="go">Start</button><button id="play">⏸</button>
+  <input type="number" id="speed" value="1" min="0.1" step="any" style="width:64px" title="Speed (1 = real time)">x
+  <button id="latest" title="Jump to the latest candle (or double-click the chart)">⏭</button>
+  <span class="sep"></span>
+  <span id="tools"></span><button id="undo">Undo</button><button id="del" title="Delete selected drawing (Del)">Delete</button><button id="clr">Clear</button>
+  <span id="clock"></span>
+</div>
+<div id="main">
+  <div id="cv"><canvas id="c"></canvas></div>
+  <div id="side">
+    <div id="tabs"><button data-t="t1">Settings</button> <button data-t="t2">Indicators</button> <button data-t="t3">Lines</button> <button data-t="t4">News</button> <button data-t="t5">Trade</button> <button data-t="t6">Order settings</button></div>
+    <div class="tab" id="t1">
+      <label>Theme <select id="sth"><option value="light">Light</option><option value="dark">Dark</option></select></label>
+      <label>Display timezone <select id="stz"></select></label>
+      <label>Data time offset (h from UTC) <input id="sdo" type="number" step="0.5" style="width:60px"></label>
+      <label>Backfill candles <input id="sbf" type="number" min="0" step="50" style="width:70px"></label>
+      <label>Show grid lines <input type="checkbox" id="sgr"></label>
+      <label>Up / down / drawing colour <span><input id="sup" type="color"> <input id="sdn" type="color"> <input id="sdc" type="color"></span></label>
+      <small>Everything here is saved automatically in this browser.</small><br>
+      <button id="reset">Reset saved settings</button>
+    </div>
+    <div class="tab" id="t2">
+      <label>Fractals <input type="checkbox" id="sfr"></label>
+      <b>Moving averages</b><div id="lma"></div>
+      <b>High / low of period (minutes)</b><div id="lhl"></div>
+    </div>
+    <div class="tab" id="t3">
+      <b>Vertical time lines</b><br><small>Timezone = IANA name (Europe/London, America/New_York, Africa/Kampala). DST is automatic.</small>
+      <div id="lse"></div>
+    </div>
+    <div class="tab" id="t4">
+      <div id="nwk"></div>
+      <div class="row"><label><input type="checkbox" id="nfh"> High</label><label><input type="checkbox" id="nfm"> Med</label><label><input type="checkbox" id="nfl"> Low</label><label><input type="checkbox" id="nfn"> Holiday</label></div>
+      <label>Currencies <span><input id="nfc" placeholder="all (EUR,USD)" style="width:100px"> <button id="ncp" title="Only the two currencies of the chart pair">pair</button></span></label>
+      <label>Show upcoming events of the week <input type="checkbox" id="nup"></label>
+      <label>News file clock (h from UTC) <input id="nof" type="number" step="0.5" style="width:60px"></label>
+      <label>Load CSV <input type="file" id="nf" accept=".csv,.txt,.tsv"></label>
+      <small>Date(M/D/YYYY) Time CUR Impact(H/M/L/N) Title, then Actual, Forecast, Previous in columns 8-10. Tab or comma separated.</small>
+      <details><summary>Add a headline manually</summary>
+        <label><input type="datetime-local" id="nt" step="1"><select id="ni"><option>high</option><option>med</option><option>low</option></select></label>
+        <label><input id="nm" placeholder="Headline" style="flex:1"><button id="nadd">Add</button></label></details>
+      <button id="nclr">Clear news</button>
+      <div id="nl"></div>
+    </div>
+    <div class="tab" id="t5"></div>
+    <div class="tab" id="t6"></div>
+  </div>
+</div>
+<!-- Load order matters: the app files share one global scope; js/trading/* share the private TR namespace (see README.md). -->
+<script src="js/core/config.js"></script>
+<script src="js/core/time.js"></script>
+<script src="js/core/data.js"></script>
+<script src="js/core/replay.js"></script>
+<script src="js/core/view.js"></script>
+<script src="js/chart/indicators.js"></script>
+<script src="js/chart/drawings.js"></script>
+<script src="js/chart/news.js"></script>
+<script src="js/chart/render.js"></script>
+<script src="js/ui/sidebar.js"></script>
+<script src="js/ui/toolbar.js"></script>
+<script src="js/ui/news-panel.js"></script>
+<script src="js/ui/pointer.js"></script>
+<script src="js/main.js"></script>
+<script src="js/trading/state.js"></script>
+<script src="js/trading/market.js"></script>
+<script src="js/trading/engine.js"></script>
+<script src="js/trading/chart-ui.js"></script>
+<script src="js/trading/panels.js"></script>
+<script src="js/trading/api.js"></script>
+</body></html>
